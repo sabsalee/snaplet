@@ -781,13 +781,17 @@ public sealed class EditorWindow : Window
         }
         return group;
     }
-    /// <summary>A Phosphor icon as a segment drawing: 18 px tall, centred on the segments' 24×18 grid.</summary>
+    /// <summary>An app icon (outline over its duotone tint) as a segment drawing: 18 px tall, centred on the segments' 24×18 grid.</summary>
     private static Drawing IconDrawing(string name,ColorRgba ink)
     {
         var group=new DrawingGroup();var brush=new SolidColorBrush(Color.FromRgb(ink.R,ink.G,ink.B));brush.Freeze();
-        var geometry=Geometry.Parse("F1 "+UI.AppIcons.Paths[name]).Clone();
-        geometry.Transform=new TransformGroup{Children={new ScaleTransform(18/UI.AppIcons.Grid,18/UI.AppIcons.Grid),new TranslateTransform(3,0)}};
-        using(var dc=group.Open()){dc.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,24,18));dc.DrawGeometry(brush,null,geometry);}
+        var place=new TransformGroup{Children={new ScaleTransform(18/UI.AppIcons.Grid,18/UI.AppIcons.Grid),new TranslateTransform(3,0)}};place.Freeze();
+        Geometry Placed(string data){var geometry=Geometry.Parse("F1 "+data).Clone();geometry.Transform=place;return geometry;}
+        using(var dc=group.Open()) {
+            dc.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,24,18));
+            if(UI.AppIcons.Tints.TryGetValue(name,out var tint)){dc.PushOpacity(UI.AppIcons.TintOpacity);dc.DrawGeometry(brush,null,Placed(tint));dc.Pop();}
+            dc.DrawGeometry(brush,null,Placed(UI.AppIcons.Paths[name]));
+        }
         return group;
     }
     private TextBox NumericField(Slider slider,string label)

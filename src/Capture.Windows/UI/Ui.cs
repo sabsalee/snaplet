@@ -84,13 +84,20 @@ internal static class Ui
     }
     internal static FrameworkElement Icon(string name,double size=20)
     {
-        // Every icon is a drawn Phosphor outline; a name without one is a programming error, never shown as text.
+        // Every icon is a drawn outline (Phosphor duotone or Snaplet's own tool drawings); a name without one is a programming error, never shown as text.
         if(!AppIcons.Paths.TryGetValue(name,out var data))throw new ArgumentException("아이콘이 없습니다: "+name,nameof(name));
         // Keep the original 256-unit design grid; never normalize glyphs by their ink bounds. Nonzero fill as in the SVG.
-        var path=new Path {Data=Geometry.Parse("F1 "+data)};
-        path.SetBinding(Path.FillProperty,new Binding("Foreground"){RelativeSource=new RelativeSource(RelativeSourceMode.FindAncestor,typeof(Control),1),FallbackValue=Text});
-        var canvas=new System.Windows.Controls.Canvas {Width=AppIcons.Grid,Height=AppIcons.Grid};canvas.Children.Add(path);
+        var canvas=new System.Windows.Controls.Canvas {Width=AppIcons.Grid,Height=AppIcons.Grid};
+        // Duotone: the tint goes under the outline in the same colour, so it follows the theme and hover states with it.
+        if(AppIcons.Tints.TryGetValue(name,out var tint))canvas.Children.Add(Layer(tint,AppIcons.TintOpacity));
+        canvas.Children.Add(Layer(data,1));
         return new Viewbox {Width=size,Height=size,Child=canvas,Stretch=Stretch.Uniform};
+        static Path Layer(string data,double opacity)
+        {
+            var path=new Path {Data=Geometry.Parse("F1 "+data),Opacity=opacity};
+            path.SetBinding(Path.FillProperty,new Binding("Foreground"){RelativeSource=new RelativeSource(RelativeSourceMode.FindAncestor,typeof(Control),1),FallbackValue=Text});
+            return path;
+        }
     }
     /// <summary>Two columns of dots that say "this can be dragged", inheriting the owner's foreground.</summary>
     internal static FrameworkElement Grip()
