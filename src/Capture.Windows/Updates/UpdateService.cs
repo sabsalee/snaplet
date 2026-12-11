@@ -24,13 +24,14 @@ internal static class UpdateDistribution
     internal const string PackId="SnapletApp"; // Separate from the existing %LocalAppData%\Snaplet settings folder.
 }
 
+/// <summary>Restarts after an update with --background, so the app comes back in the tray instead of opening the capture toolbar.</summary>
 internal sealed class VelopackBackend : IUpdateBackend
 {
     private readonly UpdateManager manager;
     private UpdateInfo? offer;
     private readonly string[] restartArgs;
     internal VelopackBackend():this(new UpdateManager(new GithubSource(UpdateDistribution.Repository,null,true),
-        new UpdateOptions {ExplicitChannel=UpdateDistribution.Channel,AllowVersionDowngrade=false})){}
+        new UpdateOptions {ExplicitChannel=UpdateDistribution.Channel,AllowVersionDowngrade=false}),["--background"]){}
     internal VelopackBackend(UpdateManager manager,string[]? restartArgs=null){this.manager=manager;this.restartArgs=restartArgs ?? [];}
     public bool IsInstalled=>manager.IsInstalled;
     public string CurrentVersion=>manager.CurrentVersion?.ToString() ?? typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";

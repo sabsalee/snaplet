@@ -12,13 +12,16 @@ public enum EscapeAction { None, Copy, Save }
 /// <summary>How window captures are framed: as captured, with a transparent margin and soft shadow, or on a gradient backdrop.</summary>
 public enum WindowCaptureStyle { Plain, Shadow, Backdrop }
 
+/// <summary>What opens when the Snaplet icon is clicked: on the taskbar, a second launch, or the tray icon's left click.</summary>
+public enum IconAction { Toolbar, Home }
+
 /// <summary>What appears once a capture is ready: a small action popup beside the pointer, the editor, or nothing.</summary>
 public enum AfterCaptureAction { Popup, Editor, None }
 
 public sealed record AppSettings
 {
     /// <summary>Bumped whenever stored fields change meaning. Older files are migrated in <see cref="SettingsStore.Normalize"/>.</summary>
-    public const int CurrentSchema = 3;
+    public const int CurrentSchema = 4;
     public int SchemaVersion {get;init;}=CurrentSchema;
     public bool AutoUpdate {get;init;}=true;
     public bool CopyAfterCapture {get;init;}=true;
@@ -48,6 +51,8 @@ public sealed record AppSettings
     public bool LaunchAtLogin {get;init;}
     /// <summary>The one-time "Snaplet keeps running in the tray" notification has been shown.</summary>
     public bool TrayNoticeShown {get;init;}
+    /// <summary>Clicking the pinned taskbar icon, launching again or left-clicking the tray icon opens this. Capture toolbar by default.</summary>
+    public IconAction IconAction {get;init;}=IconAction.Toolbar;
     public WindowCaptureStyle WindowStyle {get;init;}=WindowCaptureStyle.Plain;
     public string SaveFolder {get;init;}=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),"Snaplet");
     /// <summary>File name template for saved images; see <see cref="Capture.Core.FileNameTemplate"/>.</summary>
@@ -73,11 +78,12 @@ public sealed record AppSettings
 
     /// <summary>Every command that can own a global shortcut, in display order. New commands start unassigned to avoid stealing keys from other apps.</summary>
     public static readonly IReadOnlyList<(string Command,string Name)> Commands=[
-        ("region","영역 캡처"),("window","창 캡처"),("display","현재 화면 캡처"),("delayed","3초 후 화면 캡처"),
+        ("toolbar","캡처 도구 모음 열기"),("region","영역 캡처"),("window","창 캡처"),("display","현재 화면 캡처"),("delayed","3초 후 화면 캡처"),
         ("last","최근 캡처 편집"),("repeat","직전 영역 반복"),("desktop","모든 화면 캡처"),("pick-window","창 캡처 (추가 단축키)"),
-        ("scroll","스크롤 캡처"),("ocr","텍스트·QR 바로 인식"),("toolbar","캡처 도구 모음 열기"),("home","Snaplet 열기"),("history","캡처 기록"),
+        ("scroll","스크롤 캡처"),("ocr","텍스트·QR 바로 인식"),("home","Snaplet 열기"),("history","캡처 기록"),
         ("record","영역 녹화 (녹화 중이면 정지)"),("record-window","창 녹화"),("record-screen","현재 화면 녹화"),("record-pause","녹화 일시정지·이어서"),("record-draw","녹화 중 그리기 켜기·끄기")];
     public static List<HotkeyBinding> DefaultHotkeys()=>[
+        new("toolbar",Key.D7,ModifierKeys.Control|ModifierKeys.Shift),
         new("region",Key.D1,ModifierKeys.Control|ModifierKeys.Shift),
         new("window",Key.D2,ModifierKeys.Control|ModifierKeys.Shift),
         new("display",Key.D3,ModifierKeys.Control|ModifierKeys.Shift),
@@ -88,7 +94,6 @@ public sealed record AppSettings
         new("pick-window",Key.None,ModifierKeys.None),
         new("scroll",Key.None,ModifierKeys.None),
         new("ocr",Key.None,ModifierKeys.None),
-        new("toolbar",Key.None,ModifierKeys.None),
         new("home",Key.None,ModifierKeys.None),
         new("history",Key.None,ModifierKeys.None),
         new("record",Key.None,ModifierKeys.None),
@@ -137,6 +142,9 @@ internal static class SettingsStore
             if(binding.Key!=Key.None && !used.Add((binding.Key,binding.Modifiers))){kept[binding.Command]=binding with{Key=Key.None,Modifiers=ModifierKeys.None};dropped=true;continue;}
             kept[binding.Command]=binding.Key==Key.None?binding with{Modifiers=ModifierKeys.None}:binding;
         }
+        // Schema 4 gives the capture toolbar a default shortcut. Older files stored it unassigned; treat that as "not chosen yet"
+        // so it gets the default too, unless another command already uses that key.
+        if(stored.SchemaVersion<4 && kept.TryGetValue("toolbar",out var toolbar) && !toolbar.Assigned)kept.Remove("toolbar");
         var hotkeys=new List<HotkeyBinding>();
         foreach(var (command,_) in AppSettings.Commands) {
             if(kept.TryGetValue(command,out var binding)){hotkeys.Add(binding);continue;}
@@ -146,10 +154,11 @@ internal static class SettingsStore
         if(dropped)warning="일부 단축키 설정이 중복되거나 알 수 없어 해제했습니다. 설정 → 단축키에서 확인해 주세요.";
         var folder=string.IsNullOrWhiteSpace(stored.SaveFolder) || !Path.IsPathFullyQualified(stored.SaveFolder)?new AppSettings().SaveFolder:stored.SaveFolder;
         var escape=Enum.IsDefined(stored.EscapeAction)?stored.EscapeAction:EscapeAction.None;
+        var iconAction=Enum.IsDefined(stored.IconAction)?stored.IconAction:IconAction.Toolbar;
         var windowStyle=Enum.IsDefined(stored.WindowStyle)?stored.WindowStyle:WindowCaptureStyle.Plain;
         // Files without SchemaVersion deserialize with the current one, so the legacy field itself marks an old file.
         var after=stored.ShowPreview==false?AfterCaptureAction.None:Enum.IsDefined(stored.AfterCapture)?stored.AfterCapture:AfterCaptureAction.Popup;
-        return stored with{SchemaVersion=AppSettings.CurrentSchema,RecordFps=stored.RecordFps==60?60:30,RecordSketchFadeSeconds=stored.RecordSketchFadeSeconds is 3 or 6?stored.RecordSketchFadeSeconds:0,Hotkeys=hotkeys,SaveFolder=folder,FileNameTemplate=string.IsNullOrWhiteSpace(stored.FileNameTemplate)?Capture.Core.FileNameTemplate.Default:stored.FileNameTemplate,EscapeAction=escape,WindowStyle=windowStyle,AfterCapture=after,ShowPreview=null};
+        return stored with{SchemaVersion=AppSettings.CurrentSchema,RecordFps=stored.RecordFps==60?60:30,RecordSketchFadeSeconds=stored.RecordSketchFadeSeconds is 3 or 6?stored.RecordSketchFadeSeconds:0,Hotkeys=hotkeys,SaveFolder=folder,FileNameTemplate=string.IsNullOrWhiteSpace(stored.FileNameTemplate)?Capture.Core.FileNameTemplate.Default:stored.FileNameTemplate,EscapeAction=escape,IconAction=iconAction,WindowStyle=windowStyle,AfterCapture=after,ShowPreview=null};
     }
 
     public static void Save(AppSettings settings) {

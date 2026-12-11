@@ -33,18 +33,33 @@ internal sealed class HotkeyService : IDisposable
         try { Register(bindings); }
         catch { Clear(); Register(previous); throw; }
     }
-    private void Register(IReadOnlyList<HotkeyBinding> bindings) {
+    /// <summary>
+    /// At startup: registers every shortcut it can and returns the ones that failed, instead of giving up on all of them
+    /// because one key is taken by another app. Saving in settings still uses <see cref="Apply"/>, which is all or nothing.
+    /// </summary>
+    public IReadOnlyList<(HotkeyBinding Binding,string Reason)> ApplyAvailable(IReadOnlyList<HotkeyBinding> bindings) {
+        Clear();
+        var failed=new List<(HotkeyBinding Binding,string Reason)>();
+        var seen=new HashSet<(Key,ModifierKeys)>();
         for(var i=0;i<bindings.Count;i++) {
             var b=bindings[i];
             if(!b.Assigned)continue;
-            if(b.Key==Key.F12 || b.Modifiers.HasFlag(ModifierKeys.Windows)) throw new InvalidOperationException("F12와 Windows 키 조합은 예약되어 사용할 수 없습니다.");
-            uint m=0x4000;
-            if(b.Modifiers.HasFlag(ModifierKeys.Alt))m|=1;
-            if(b.Modifiers.HasFlag(ModifierKeys.Control))m|=2;
-            if(b.Modifiers.HasFlag(ModifierKeys.Shift))m|=4;
-            if(!Native.RegisterHotKey(source.Handle,i+1,m,(uint)KeyInterop.VirtualKeyFromKey(b.Key))) throw new Win32Exception(Marshal.GetLastWin32Error(),$"{b}: 다른 앱이 사용 중이어서 등록하지 못했습니다.");
-            registered[i+1]=b;
+            if(!seen.Add((b.Key,b.Modifiers))){failed.Add((b,"다른 작업과 같은 조합입니다."));continue;}
+            try{RegisterOne(i+1,b);}catch(Exception error) when(error is InvalidOperationException or Win32Exception){failed.Add((b,error.Message));}
         }
+        return failed;
+    }
+    private void Register(IReadOnlyList<HotkeyBinding> bindings) {
+        for(var i=0;i<bindings.Count;i++)if(bindings[i].Assigned)RegisterOne(i+1,bindings[i]);
+    }
+    private void RegisterOne(int id,HotkeyBinding b) {
+        if(b.Key==Key.F12 || b.Modifiers.HasFlag(ModifierKeys.Windows)) throw new InvalidOperationException("F12와 Windows 키 조합은 예약되어 사용할 수 없습니다.");
+        uint m=0x4000;
+        if(b.Modifiers.HasFlag(ModifierKeys.Alt))m|=1;
+        if(b.Modifiers.HasFlag(ModifierKeys.Control))m|=2;
+        if(b.Modifiers.HasFlag(ModifierKeys.Shift))m|=4;
+        if(!Native.RegisterHotKey(source.Handle,id,m,(uint)KeyInterop.VirtualKeyFromKey(b.Key))) throw new Win32Exception(Marshal.GetLastWin32Error(),$"{b}: 다른 앱이 사용 중이어서 등록하지 못했습니다.");
+        registered[id]=b;
     }
     public void RegisterScrollKeys() {
         try {

@@ -20,6 +20,9 @@ internal static class Native
     [DllImport("user32.dll")] public static extern nint MonitorFromPoint(POINT p,uint flags);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+    /// <summary>Lets another process (the running Snaplet) take the foreground that this process was given.</summary>
+    [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int processId);
+    public const int ASFW_ANY=-1;
     [StructLayout(LayoutKind.Sequential)] private struct MOUSEINPUT { public int Dx,Dy,MouseData; public uint Flags,Time; public nint ExtraInfo; }
     [StructLayout(LayoutKind.Sequential)] private struct INPUT { public uint Type; public MOUSEINPUT Mouse; }
     [DllImport("user32.dll",SetLastError=true)] private static extern uint SendInput(uint count,INPUT[] inputs,int size);
