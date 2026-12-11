@@ -159,7 +159,8 @@ public static class EditorSmokeTest
             Check(editingSurface.Ink==inkBeforeCancel,"cancelling text also discards the format changed while typing");
             window.BeginTextEdit(editingSurface.NewTextAt(new(30,30)),true);window.FinishTextEdit(true);
             rich.Undo();editingSurface.Selected=keepSelected;editingSurface.Ink=inkBeforeText;
-            editingSurface.Tool=AnnotationKind.Step;editingSurface.Selected=null;
+            // Choose the counter the way the toolbar does: a callout typed just before starts tailless and must not leave its style on the counter.
+            window.SetTool(AnnotationKind.Step);
             var countBeforeStep=rich.Annotations.Count;
             editingSurface.BeginPointer(new(100,100));
             var placed=rich.Annotations.Last();
