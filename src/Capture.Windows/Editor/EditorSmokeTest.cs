@@ -160,7 +160,7 @@ public static class EditorSmokeTest
             window.BeginTextEdit(editingSurface.NewTextAt(new(30,30)),true);window.FinishTextEdit(true);
             rich.Undo();editingSurface.Selected=keepSelected;editingSurface.Ink=inkBeforeText;
             // Choose the counter the way the toolbar does: a callout typed just before starts tailless and must not leave its style on the counter.
-            window.SetTool(AnnotationKind.Step);
+            editingSurface.Selected=null;window.SetTool(AnnotationKind.Step);
             var countBeforeStep=rich.Annotations.Count;
             editingSurface.BeginPointer(new(100,100));
             var placed=rich.Annotations.Last();
