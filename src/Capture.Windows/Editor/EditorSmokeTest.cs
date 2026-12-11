@@ -130,6 +130,7 @@ public static class EditorSmokeTest
             var editingSurface=Descendants(window).OfType<EditorSurface>().Single();
             var buttons=Descendants(window).OfType<Button>().ToArray();
             void ClickTool(string tooltip)=>buttons.Single(b=>Equals(b.ToolTip,tooltip)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(buttons.Any(b=>b.ToolTip is string tip && tip.StartsWith("캡처 추가") && b.IsVisible),"the toolbar offers adding a capture in one click");
             ClickTool("화살표 · A");editingSurface.Ink=new(35,90,210);editingSurface.Thickness=7;editingSurface.InkStyle=new(ArrowHead:ArrowHead.Open);
             window.SetTool(AnnotationKind.Step);editingSurface.Thickness=9;
             ClickTool("화살표 · A");

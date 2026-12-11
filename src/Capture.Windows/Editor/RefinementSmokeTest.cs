@@ -48,9 +48,25 @@ internal static class RefinementSmokeTest
             surface.UpdatePointer(surface.PointerPosition(new(-80,100)));surface.EndPointer(surface.PointerPosition(new(-100,100)));
             check(document.Annotations.Single().Start.X<0,"object movement beyond the image edge does not stick to the border");
             document.Undo();check(document.Annotations.Single().Start==new PointD(82,100),"off-canvas drag has one-step undo");
-            surface.Tool=AnnotationKind.Rectangle;surface.Selected=null;surface.BeginPointer(new(30,30));
-            check(surface.PointerPosition(new(-80,-80))==new PointD(0,0),"new drawing remains clipped to image bounds while existing-object editing can leave them");
+            surface.Tool=AnnotationKind.Pixelate;surface.Selected=null;surface.BeginPointer(new(30,30));surface.UpdatePointer(new(40,40));
+            check(surface.PointerPosition(new(-80,-80))==new PointD(0,0),"a new mosaic remains clipped to image pixels while existing-object editing can leave them");
             surface.CancelGesture();
+            // Shottr widens the canvas when an arrow is drawn past the image; Snaplet does the same in one undo step.
+            var canvasBefore=document.Canvas;
+            surface.Tool=AnnotationKind.Arrow;surface.Selected=null;surface.BeginPointer(new(30,30));surface.UpdatePointer(new(40,40));
+            var outside=surface.PointerPosition(new(-80,-80));
+            check(outside.X<0 && outside.Y<0,"a new arrow can be drawn past the image edge");
+            surface.EndPointer(outside);
+            var drawnArrow=document.Annotations.Last();
+            check(drawnArrow.Kind==AnnotationKind.Arrow && document.Canvas.X<=Math.Floor(outside.X) && document.Canvas.Y<=Math.Floor(outside.Y) && document.Crop==document.Canvas,"an arrow drawn past the edge grows the canvas to hold all of it");
+            check(document.Canvas.Right==canvasBefore.Right && document.Canvas.Bottom==canvasBefore.Bottom,"the canvas only grows on the side the arrow left");
+            document.Undo();check(document.Canvas==canvasBefore && !document.Annotations.Any(a=>a.Id==drawnArrow.Id),"one undo removes the arrow and the canvas growth together");
+            surface.Tool=null;surface.Selected=rectangle.Id;surface.BeginPointer(new(120,100));surface.UpdatePointer(new(140,100));surface.EndPointer(new(source.PixelWidth+60,100));
+            check(document.Canvas.Right>canvasBefore.Right,"dragging a shape past the right edge grows the canvas");
+            document.Undo();check(document.Canvas==canvasBefore,"undoing the drag restores the canvas");
+            surface.Tool=AnnotationKind.Blur;surface.Selected=null;surface.BeginPointer(new(30,30));surface.UpdatePointer(new(40,40));surface.EndPointer(surface.PointerPosition(new(-80,-80)));
+            check(document.Canvas==canvasBefore,"blur never grows the canvas");
+            if(document.Annotations.LastOrDefault() is {Kind:AnnotationKind.Blur})document.Undo();
 
             window.ZoomAt(3,new(scroll.ActualWidth/2,scroll.ActualHeight/2));
             surface.Tool=null;surface.Selected=rectangle.Id;surface.BeginPointer(new(120,100));
@@ -60,13 +76,18 @@ internal static class RefinementSmokeTest
             surface.CancelGesture();
             window.ZoomAt(1,new(scroll.ActualWidth/2,scroll.ActualHeight/2));
 
-            surface.Tool=AnnotationKind.Text;var callout=surface.NewTextAt(new(220,90));
+            surface.Tool=AnnotationKind.Text;var plain=surface.NewTextAt(new(220,90));
+            check(!plain.Appearance.ShowTail && surface.GhostTail(plain) is not null,"a new callout starts without a tail and offers a faint one to drag out");
+            var callout=plain with {Style=plain.Appearance with {ShowTail=true}};
             var content="긴 말풍선 편집 · Windows 11\n한글과 English를 함께 쓰고 자동 줄바꿈을 확인합니다. "+string.Concat(Enumerable.Repeat("수정해도 폭과 말꼬리를 유지합니다. ",4));
             window.BeginTextEdit(callout,true);window.ActiveTextEditor!.Text=content;window.UpdateLayout();
-            var typingWidth=(window.ActiveTextEditor.Width-4)/surface.Zoom;
+            var typingWidth=(window.ActiveTextEditor.Width-8)/surface.Zoom;
             var typingHeight=(window.ActiveTextEditor.Height-4)/surface.Zoom;
             check(surface.TextPreview is Annotation typing && typing.Text==content && !ImageRenderer.TextBounds(typing).Contains(ImageRenderer.P(ImageRenderer.TailTip(typing))),"typing keeps a live callout background and positions the new default tail outside the growing body");
-            check(window.ActiveTextEditor.Background is SolidColorBrush background && background.Color.R==callout.Color.R,"live callout background continues with its actual color beyond the current image while typing");
+            var painted=Descendants(window).OfType<TypingPreview>().Single();
+            check(painted.Text is Annotation shown && shown.Text==content && shown.Color==callout.Color,"text being typed is painted by the export renderer, so it does not move when typing ends");
+            check(window.ActiveTextEditor.Foreground is SolidColorBrush glyphs && glyphs.Color.A==0,"the inline box shows only the caret and selection, not a second copy of the text");
+            var tailWhileTyping=ImageRenderer.TailTip(painted.Text!);
             check(VisualTreeHelper.GetChild(window.ActiveTextEditor,0) is Border chrome && Math.Abs(chrome.CornerRadius.TopLeft-(callout.Appearance.CornerRadius*surface.Zoom+2))<.01,"actual inline chrome keeps the annotation corner radius at the current zoom");
             check(typingHeight>80 && typingWidth==200,"inline callout grows vertically while keeping a predictable wrapping width");
             check(window.ActiveTextEditor.ExtentHeight<=window.ActiveTextEditor.ViewportHeight+2 && window.ActiveTextEditor.VerticalOffset==0,
@@ -78,6 +99,9 @@ internal static class RefinementSmokeTest
             var text=document.Annotations.Single(a=>a.Kind==AnnotationKind.Text);
             var body=ImageRenderer.TextBounds(text);
             check(!body.Contains(ImageRenderer.P(ImageRenderer.TailTip(text))) && surface.TextPreview is null,"committed multiline callout retains a visible default tail and clears the transient typing layer");
+            check(AnnotationGeometry.Distance(ImageRenderer.TailTip(text),tailWhileTyping)<.01,"the tail stays where it was drawn while typing when the text is committed");
+            check(Descendants(window).OfType<TypingPreview>().Single().Text is null,"committing clears the typing preview");
+            check(surface.Tool is null && surface.Selected==text.Id,"placing text hands the toolbar back to the select tool with the text selected");
             check(Math.Abs(body.Width-typingWidth)<.01 && Math.Abs(body.Height-typingHeight)<.01,"committed callout preserves the wrapping width and height shown during typing");
             document.Undo();check(document.Annotations.All(a=>a.Kind!=AnnotationKind.Text),"typing and committing new multiline text is a single undo operation");
             document.Redo();text=document.Annotations.Single(a=>a.Kind==AnnotationKind.Text);
