@@ -18,7 +18,11 @@ internal static class UiSmokeTest
         static bool Throws(Action action){try{action();return false;}catch(ArgumentException){return true;}}
         foreach(var name in AppIcons.Paths.Keys) {
             var icon=Ui.Icon(name);Check(icon is Viewbox {Child:Canvas {Width:AppIcons.Grid,Height:AppIcons.Grid}},"icon keeps the Phosphor design grid: "+name);
+            var layers=((Canvas)((Viewbox)icon).Child).Children.OfType<System.Windows.Shapes.Path>().ToList();
+            Check(layers.Count==(AppIcons.Tints.ContainsKey(name)?2:1) && layers[^1].Opacity==1 && (layers.Count==1 || layers[0].Opacity==AppIcons.TintOpacity),"duotone tint sits under the full-strength outline: "+name);
         }
+        Check(AppIcons.Tints.Keys.All(AppIcons.Paths.ContainsKey),"every tint belongs to an icon outline");
+        foreach(var name in new[]{"add-capture","measure","image-add"})Check(AppIcons.Paths.ContainsKey(name),"icon for a new editor button exists: "+name);
         Check(Throws(()=>Ui.Icon("■")),"an unknown icon name is an error, never drawn as text");
         foreach(var weight in new[]{400,500,600}) {
             var face=new Typeface(Ui.Font,FontStyles.Normal,FontWeight.FromOpenTypeWeight(weight),FontStretches.Normal);

@@ -11,7 +11,7 @@
 
 ## Phosphor Icons
 
-Every icon in the app is a Phosphor Icons 2.1.1 outline (regular weight), licensed under MIT. Original vector outlines are preserved on their 256 × 256 design grid.
+The app's icons are Phosphor Icons 2.1.1 (duotone weight), licensed under MIT, except the image-editor tool icons, which Snaplet draws itself on the same grid. Original vector outlines are preserved on their 256 × 256 design grid.
 
 Source: https://github.com/phosphor-icons/core
 
