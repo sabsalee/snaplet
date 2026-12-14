@@ -23,6 +23,8 @@ public sealed class EditorWindow : Window
     private readonly ScrollViewer scroll;
     private readonly Grid stage=new();
     private readonly Canvas textLayer=new();
+    /// <summary>Paints text being typed with the export renderer, so it looks the same before and after Ctrl+Enter.</summary>
+    private readonly TypingPreview typingPreview=new() {IsHitTestVisible=false};
     private readonly Border backdropFrame=new();
     private Button? backdropButton;
     private readonly Border backdropShadow=new() {Background=Brushes.Black};
@@ -108,6 +110,8 @@ public sealed class EditorWindow : Window
         Divider(actions);
         ToolButton(actions,"region","자르기 · C",StartCrop);
         backdropButton=ToolButton(actions,"backdrop","배경 꾸미기 · 여백·그라데이션·그림자·둥근 모서리",()=>{});backdropButton.Click+=(_,_)=>ToggleBackdropPanel();
+        // Adding another capture to this image is one click away, as in the reference toolbar; the ··· menu and Ctrl+Shift+A keep working.
+        ToolButton(actions,"add-capture","캡처 추가 · Ctrl+Shift+A · 새로 캡처한 이미지를 이 편집창에 넣기",()=>_=CaptureIntoDocumentAsync());
         Divider(actions);
         var info=new StackPanel {Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(4,0,8,0)};DockPanel.SetDock(info,Dock.Right);toolbar.Children.Add(info);
         var hoverValue=new StackPanel {Orientation=Orientation.Horizontal};hoverValue.Children.Add(hoverSwatch);hoverValue.Children.Add(hoverHex);
@@ -176,7 +180,7 @@ public sealed class EditorWindow : Window
         var workspace=new Grid();workspace.SetResourceReference(Panel.BackgroundProperty,"WorkspaceBrush");
         backdropPanel.SetResourceReference(Border.BackgroundProperty,"ToolbarBrush");backdropPanel.SetResourceReference(Border.BorderBrushProperty,"BorderBrush");backdropPanel.SetResourceReference(TextElement.ForegroundProperty,"TextBrush");
         var body=new DockPanel();DockPanel.SetDock(backdropPanel,Dock.Left);body.Children.Add(backdropPanel);body.Children.Add(workspace);root.Children.Add(body);
-        stage.Children.Add(surface);stage.Children.Add(textLayer);
+        stage.Children.Add(surface);stage.Children.Add(textLayer);textLayer.Children.Add(typingPreview);
         stage.HorizontalAlignment=HorizontalAlignment.Left;stage.VerticalAlignment=VerticalAlignment.Top;
         backdropShadow.HorizontalAlignment=HorizontalAlignment.Left;backdropShadow.VerticalAlignment=VerticalAlignment.Top;backdropShadow.IsHitTestVisible=false;
         var frameGrid=new Grid();frameGrid.Children.Add(backdropShadow);frameGrid.Children.Add(stage);backdropFrame.Child=frameGrid;
@@ -243,7 +247,13 @@ public sealed class EditorWindow : Window
         PreviewKeyUp+=(_,e)=>NudgeKeyUp(e.Key);
         surface.LostKeyboardFocus+=(_,_)=>FinishNudge();
         Deactivated+=(_,_)=>FinishNudge();
-        PreviewMouseDown+=(_,e)=>{FinishNudge();if(textEditor!=null && !textEditor.IsMouseOver && !inspector.IsMouseOver && !FinishTextEdit(true))e.Handled=true;};
+        PreviewMouseDown+=(_,e)=>{
+            FinishNudge();
+            if(textEditor==null || textEditor.IsMouseOver || inspector.IsMouseOver)return;
+            // A click on the canvas only finishes typing and leaves the text selected, like the reference app; it never starts another text.
+            var onCanvas=e.ChangedButton==MouseButton.Left && scroll.IsMouseOver;
+            if(!FinishTextEdit(true) || onCanvas)e.Handled=true;
+        };
         Closing+=(_,e)=>{if(closeOnDismiss){closingForExit=true;return;}if(!closingForExit){e.Cancel=true;if(!FinishTextEdit(true))return;Hide();}};
         Closed+=(_,_)=>closingForExit=true;
         Loaded+=(_,_)=>{Fit();surface.Selected=document.Annotations.FirstOrDefault()?.Id;surface.Focus();SyncInspector();};
@@ -856,7 +866,7 @@ public sealed class EditorWindow : Window
         if(!FinishTextEdit(true))return;if(textEditor!=null)return;surface.CancelGesture();selectionBeforeTextEdit=surface.Selected;styleBeforeTextEdit=(surface.Ink,surface.Thickness,surface.InkStyle);editingText=a;newText=create;composingText=false;surface.Selected=create?null:a.Id;
         surface.SetTextEditing(create?null:a.Id);
         textEditor=new TextBox {Style=(Style)Application.Current.FindResource("EditorInlineTextBox"),Text=create?TextPlaceholder:a.Text,MaxLength=8192,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,
-            Foreground=a.Appearance.Bubble?ImageRenderer.Contrast(a.Color):ImageRenderer.BrushOf(a.Color),Background=a.Appearance.Bubble?ImageRenderer.BrushOf(a.Color):Brushes.Transparent,Opacity=a.Appearance.Opacity,BorderBrush=Brushes.DodgerBlue,BorderThickness=new Thickness(2)};
+            Foreground=Brushes.Transparent,Background=Brushes.Transparent,BorderBrush=Brushes.DodgerBlue,BorderThickness=new Thickness(2)};
         textLayer.Children.Add(textEditor);UpdateTextEditorLayout();
         textEditor.TextChanged+=(_,_)=>UpdateTextEditorLayout();
         TextCompositionManager.AddPreviewTextInputStartHandler(textEditor,(_,_)=>composingText=true);
@@ -889,16 +899,24 @@ public sealed class EditorWindow : Window
         textEditor.FontFamily=TextFonts.For(a.Appearance.FontFamily);textEditor.FontStyle=a.Appearance.Italic?FontStyles.Italic:FontStyles.Normal;
         textEditor.TextDecorations=a.Appearance.Underline?TextDecorations.Underline:null;
         textEditor.TextAlignment=a.Appearance.Align switch {TextAlign.Center=>TextAlignment.Center,TextAlign.Right=>TextAlignment.Right,_=>TextAlignment.Left};
-        textEditor.Foreground=a.Appearance.Bubble?ImageRenderer.Contrast(a.Color):ImageRenderer.BrushOf(a.Color);textEditor.Background=a.Appearance.Bubble?ImageRenderer.BrushOf(a.Color):Brushes.Transparent;
+        // The box only carries the caret and selection: its own glyphs are transparent and the export renderer paints the text below it,
+        // so nothing moves when typing ends. WPF insets a TextBox's text by 2 px on each side; the box is widened by that much so the
+        // caret lines up with the painted glyphs and lines wrap at the same width.
+        textEditor.Foreground=Brushes.Transparent;textEditor.Background=Brushes.Transparent;
+        textEditor.CaretBrush=a.Appearance.Bubble?ImageRenderer.Contrast(a.Color):ImageRenderer.BrushOf(a.Color with {A=255});
         textEditor.Padding=a.Appearance.Bubble?new Thickness(10*z,8*z,10*z,8*z):new Thickness(0);
-        textEditor.Width=b.Width*z+4;textEditor.Height=Math.Min(32768,b.Height)*z+4;
+        textEditor.Width=b.Width*z+4+2*TextBoxInset;textEditor.Height=Math.Min(32768,b.Height)*z+4;
         textEditor.VerticalScrollBarVisibility=b.Height>32768?ScrollBarVisibility.Auto:ScrollBarVisibility.Hidden;
-        Canvas.SetLeft(textEditor,(b.X-document.Crop.X)*z-2);Canvas.SetTop(textEditor,(b.Y-document.Crop.Y)*z-2);
+        Canvas.SetLeft(textEditor,(b.X-document.Crop.X)*z-2-TextBoxInset);Canvas.SetTop(textEditor,(b.Y-document.Crop.Y)*z-2);
+        typingPreview.Show(source,preview,z,document.Crop);
         // The editable layer may grow while typing; the image and document are unchanged until commit.
-        textLayer.Width=Math.Max(surface.Width,(b.Right-document.Crop.X)*z+4);
+        textLayer.Width=Math.Max(surface.Width,(b.Right-document.Crop.X)*z+4+TextBoxInset);
         textLayer.Height=Math.Max(surface.Height,(b.Y-document.Crop.Y)*z+textEditor.Height+4);
         stage.Width=Math.Max(surface.Width,textLayer.Width);stage.Height=Math.Max(surface.Height,textLayer.Height);
     }
+    /// <summary>Space WPF keeps between a TextBox's edge and its text, in screen pixels.</summary>
+    private const double TextBoxInset=2;
+    /// <summary>The text as typed so far. Typing preview and commit both use this, so a new callout's tail is placed once, the same way.</summary>
     private Annotation EditedText(Annotation original,string value)
     {
         var updated=original with {Text=value};
@@ -919,18 +937,14 @@ public sealed class EditorWindow : Window
             if(commit) {
                 if(!string.IsNullOrWhiteSpace(value)) {
                     // Keep the width used during typing, including an existing manually resized body.
-                    var updated=EditedText(a,value);
-                    if(newText) {
-                        var bounds=ImageRenderer.TextBounds(updated);var crop=document.Crop;
-                        var tipY=bounds.Bottom+18<=crop.Bottom?bounds.Bottom+18:Math.Max(crop.Y,bounds.Top-18);
-                        updated=updated with {Tail=new(bounds.X+bounds.Width*.35,tipY)};
-                    }
-                    surface.CommitText(updated,newText);surface.Selected=a.Id;
+                    surface.CommitText(EditedText(a,value),newText);surface.Selected=a.Id;
                 } else if(!newText)document.Delete(a.Id);
             }
         } catch(Exception error) when(error is ArgumentException or InvalidOperationException or OverflowException) {status.Text=error.Message;UpdateTextEditorLayout();textEditor.Focus();return false;}
-        textLayer.Children.Clear();textLayer.ClearValue(WidthProperty);textLayer.ClearValue(HeightProperty);textEditor=null;editingText=null;composingText=false;surface.SetTextEditing(null);
+        textLayer.Children.Remove(textEditor);typingPreview.Clear();textLayer.ClearValue(WidthProperty);textLayer.ClearValue(HeightProperty);textEditor=null;editingText=null;composingText=false;surface.SetTextEditing(null);
         if(!commit){surface.Selected=selectionBeforeTextEdit;surface.Ink=styleBeforeTextEdit.Ink;surface.Thickness=styleBeforeTextEdit.Thickness;surface.InkStyle=styleBeforeTextEdit.Style;}
+        // Placing one text hands the toolbar back to the select tool, so the next click selects instead of starting more text.
+        if(surface.Tool==AnnotationKind.Text){toolStyles[AnnotationKind.Text]=(surface.Ink,surface.Thickness,surface.InkStyle);surface.Tool=null;}
         SyncStage();if(fitMode)Fit();surface.Focus();SyncInspector();return true;
     }
     private void Fit()
@@ -1192,4 +1206,22 @@ public sealed class EditorWindow : Window
     public void ShowDocument(){Show();Activate();if(textEditor!=null)textEditor.Focus();else surface.Focus();}
     public void CloseForExit(){closingForExit=true;Close();}
     private void ShowError(string title,Exception ex)=>NoticeWindow.Alert(this,title,ex.Message);
+}
+/// <summary>Text being typed, painted by the same renderer as the export and not clipped to the image, so text that grows past the edge stays visible.</summary>
+internal sealed class TypingPreview : FrameworkElement
+{
+    private BitmapSource? source;
+    private Annotation? text;
+    private double zoom=1;
+    private RectD crop;
+    internal Annotation? Text=>text;
+    internal void Show(BitmapSource image,Annotation value,double scale,RectD canvas){source=image;text=value;zoom=scale;crop=canvas;InvalidateVisual();}
+    internal void Clear(){if(text is null)return;text=null;InvalidateVisual();}
+    protected override void OnRender(DrawingContext dc)
+    {
+        if(text is not Annotation a || source is null)return;
+        dc.PushTransform(new ScaleTransform(zoom,zoom));dc.PushTransform(new TranslateTransform(-crop.X,-crop.Y));
+        ImageRenderer.PaintAnnotation(dc,source,a);
+        dc.Pop();dc.Pop();
+    }
 }

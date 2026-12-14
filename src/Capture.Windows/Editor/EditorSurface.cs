@@ -76,7 +76,9 @@ internal sealed class EditorSurface : FrameworkElement
     internal PointD PointerPosition(Point position)
     {
         var x=position.X/Zoom+Document.Crop.X;var y=position.Y/Zoom+Document.Crop.Y;
-        var clipped=gesture is Gesture.None or Gesture.Create or Gesture.CropNew or Gesture.CropMove or Gesture.CropResize
+        // Drawing may run past the image edge for marks that grow the canvas; effects and covers stay on the image pixels.
+        var clipped=gesture is Gesture.None or Gesture.CropNew or Gesture.CropMove or Gesture.CropResize
+            || gesture==Gesture.Create && !(draft is Annotation drawing && GrowsCanvas(drawing.Kind))
             || gesture==Gesture.Resize && original?.Kind is AnnotationKind.Pixelate or AnnotationKind.Blur;
         return clipped?new(Math.Clamp(x,Document.Crop.X,Document.Crop.Right),Math.Clamp(y,Document.Crop.Y,Document.Crop.Bottom))
             :new(Math.Clamp(x,-32768,32768),Math.Clamp(y,-32768,32768));
@@ -89,10 +91,6 @@ internal sealed class EditorSurface : FrameworkElement
         if(draft!=null && !preview.Any(a=>a.Id==draft.Id))preview.Add(PreviewAnnotation(draft));
         var effectDraft=draft?.Kind is AnnotationKind.Pixelate or AnnotationKind.Blur;
         ImageRenderer.Paint(dc,source,preview,ImageRenderer.RectOf(Document.Crop),effectDraft?draft!.Id:null);
-        if(TextPreview is Annotation typing && typing.Appearance.Bubble) {
-            var body=ImageRenderer.TextBounds(typing);
-            ImageRenderer.PaintAnnotation(dc,source,typing with {Text="",End=new(body.Right,body.Bottom)});
-        }
         if(PendingCrop is RectD crop) {
             var outer=new RectangleGeometry(ImageRenderer.RectOf(Document.Crop));var inner=new RectangleGeometry(ImageRenderer.RectOf(crop));
             dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(110,0,0,0)),null,new CombinedGeometry(GeometryCombineMode.Exclude,outer,inner));
@@ -162,6 +160,11 @@ internal sealed class EditorSurface : FrameworkElement
             var b=ImageRenderer.BoundsOf(selected);var anchor=new Point(Math.Clamp(p.X,b.Left,b.Right),Math.Clamp(p.Y,b.Top,b.Bottom));
             dc.DrawLine(new Pen(SelectionInk,1/Zoom){DashStyle=DashStyles.Dot},anchor,p);
         }
+        if(h.Index==-7 && (draft ?? Selection) is Annotation callout) {
+            var ghost=AnnotationPaths.CalloutTail(ImageRenderer.TextBounds(callout),h.Point,Math.Min(callout.Appearance.TailWidth,16),callout.Appearance.CornerRadius);
+            var c=callout.Color;dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(90,c.R,c.G,c.B)),new Pen(new SolidColorBrush(Color.FromArgb(150,c.R,c.G,c.B)),1/Zoom),ghost);
+            return;
+        }
         if(h.Index==-6) {
             var radius=5/Zoom;var diamond=new StreamGeometry();
             using(var g=diamond.Open()) {g.BeginFigure(new(p.X,p.Y-radius),true,true);g.LineTo(new(p.X+radius,p.Y),true,false);g.LineTo(new(p.X,p.Y+radius),true,false);g.LineTo(new(p.X-radius,p.Y),true,false);}
@@ -219,7 +222,23 @@ internal sealed class EditorSurface : FrameworkElement
         if(AnnotationGeometry.HasTail(a)) {
             var b=ImageRenderer.BoundsOf(a);
             yield return new(-4,ImageRenderer.TailTip(a));
-        }
+        } else if(GhostTail(a) is PointD ghost)yield return new(-7,ghost);
+    }
+    /// <summary>Where the faint tail of a callout without one points: just above the middle of its top edge, or below when that is off the canvas.</summary>
+    internal PointD? GhostTail(Annotation a)
+    {
+        if(a.Kind!=AnnotationKind.Text || !a.Appearance.Bubble || a.Appearance.ShowTail)return null;
+        var b=ImageRenderer.TextBounds(a);var reach=GhostReach/Zoom;
+        return new(b.X+b.Width/2,b.Top-reach>=Document.Crop.Y?b.Top-reach:b.Bottom+reach);
+    }
+    private const double GhostReach=18;
+    /// <summary>A tail drag on a callout: out of the body it sets the tail, back inside the body it removes it.</summary>
+    private static Annotation WithTail(Annotation a,PointD tip)
+    {
+        if(a.Kind!=AnnotationKind.Text || !a.Appearance.Bubble)return a with {Tail=tip};
+        return ImageRenderer.TextBounds(a).Contains(ImageRenderer.P(tip))
+            ? a with {Tail=null,Style=a.Appearance with {ShowTail=false}}
+            : a with {Tail=tip,Style=a.Appearance with {ShowTail=true}};
     }
     // Ties between outset handles of small objects go to the handle whose edited point is nearest.
     private Handle? NearHandle(IEnumerable<Handle> handles,PointD p)=>handles.Where(h=>AnnotationGeometry.Distance(h.Point,p)<=10/Zoom)
@@ -256,7 +275,7 @@ internal sealed class EditorSurface : FrameworkElement
         if(selectedHandle is Handle sh) {
             original=selected;handle=sh.Index;grabOffset=new(sh.Anchor.X-start.X,sh.Anchor.Y-start.Y);
             if(handle==-6) {var b=ImageRenderer.BoundsOf(selected!);cornerRadiusStart=Math.Min(selected!.Appearance.CornerRadius,Math.Min(b.Width,b.Height)/2);cornerDirection=new(b.X+b.Width/2-start.X,b.Y+b.Height/2-start.Y);if(cornerDirection.LengthSquared>0)cornerDirection.Normalize();}
-            gesture=handle>=100?Gesture.SampleResize:handle==-5?Gesture.SampleMove:handle==-3?Gesture.Bend:handle==-4?Gesture.Tail:handle==-6?Gesture.Corner:Gesture.Resize;CaptureMouse();return;
+            gesture=handle>=100?Gesture.SampleResize:handle==-5?Gesture.SampleMove:handle==-3?Gesture.Bend:(handle is -4 or -7)?Gesture.Tail:handle==-6?Gesture.Corner:Gesture.Resize;CaptureMouse();return;
         }
         if(hit!=null && (Tool is null || hit.Id==Selected || clickCount==2 || Tool==AnnotationKind.Text && hit.Kind==AnnotationKind.Text)) {
             Selected=hit.Id;SelectionChanged?.Invoke();
@@ -289,6 +308,7 @@ internal sealed class EditorSurface : FrameworkElement
         }
         Selected=a.Id;points=kind==AnnotationKind.Pen || kind==AnnotationKind.Highlight && InkStyle.HighlightShape==MarkerShape.Freehand?[start]:null;draft=a with {Points=points?.ToArray()};gesture=Gesture.Create;CaptureMouse();InvalidateVisual();
     }
+    /// <summary>New text starts without a tail, like the reference app: selecting a callout shows a faint tail to drag out.</summary>
     internal Annotation NewTextAt(PointD p)
     {
         var crop=Document.Crop;var width=Math.Min(200,crop.Width);var height=Math.Min(40,crop.Height);
@@ -296,7 +316,7 @@ internal sealed class EditorSurface : FrameworkElement
         var y=Math.Clamp(p.Y,crop.Y,Math.Max(crop.Y,crop.Bottom-height));
         var tailY=y+height+28<=crop.Bottom?y+height+28:Math.Max(crop.Y,y-28);
         return new(Guid.NewGuid(),AnnotationKind.Text,new(x,y),new(x+width,y+height),Ink,Thickness,"",
-            Tail:new(Math.Min(crop.Right,x+width*.35),tailY),Style:InkStyle);
+            Tail:new(Math.Min(crop.Right,x+width*.35),tailY),Style:InkStyle with {ShowTail=false});
     }
     internal bool Hit(Annotation a,PointD p)
     {
@@ -350,7 +370,7 @@ internal sealed class EditorSurface : FrameworkElement
         var editable=hit!=null && (Tool is null || hit.Id==Selected || textInsertion);
         Cursor=PickColorTool?Cursors.Cross:near is Handle h?HandleCursor(h.Index):insideRegion?Cursors.SizeAll:textInsertion?Cursors.IBeam:editable?Cursors.SizeAll:Tool==AnnotationKind.Text?Cursors.IBeam:Tool is null && !CropTool?Cursors.Arrow:Cursors.Cross;
         SetPointerHint(near is Handle control?control.Index switch {
-            -3=>"곡률 · 드래그해 화살표를 휘세요",-4=>"말꼬리 · 파란 원을 드래그해 방향과 길이를 바꾸세요",
+            -3=>"곡률 · 드래그해 화살표를 휘세요",-4=>"말꼬리 · 파란 원을 드래그해 방향과 길이를 바꾸세요 · 말풍선 안으로 넣으면 없어집니다",-7=>"말꼬리 · 끌어내면 말꼬리가 생깁니다",
             -6=>"모서리 · 민트색 마름모를 드래그해 둥글기를 바꾸세요",-5=>"원본 영역 이동",_=>"크기 조절 · Shift 비율 유지"
         }:textInsertion?"클릭 글자 편집 · V 선택·이동":editable?hit!.Kind==AnnotationKind.Text?"드래그 이동 · 더블클릭 글자 편집":"드래그 이동 · Alt+드래그 복제 · Delete 삭제":Tool==AnnotationKind.Text?"클릭해 글자 입력 · 더블클릭으로 기존 글자 편집":Tool!=null?"드래그해 그리기 · Esc 선택 모드":insideRegion?"범위 이동 · Enter 자르기 · Delete 범위 취소":"객체 선택 · 빈 곳을 드래그해 범위 지정");
         if(previousHover!=hovered || previousControl!=hoveredControl)InvalidateVisual();
@@ -364,6 +384,8 @@ internal sealed class EditorSurface : FrameworkElement
         if(gesture==Gesture.None)return;
         current=position;pointerModifiers=modifiers;
         if(gesture is Gesture.Move or Gesture.SampleMove or Gesture.Corner && AnnotationGeometry.Distance(start,current)<3/Zoom && draft is null)return;
+        // A click on the faint tail without dragging leaves the callout as it was.
+        if(gesture==Gesture.Tail && handle==-7 && original?.Kind==AnnotationKind.Text && AnnotationGeometry.Distance(start,current)<3/Zoom && draft is null)return;
         if(gesture==Gesture.CropNew)PendingCrop=CropAspect is double drawRatio?AspectMath.FromDrag(start,current,drawRatio,Document.Canvas):RectD.FromPoints(start,Constrained(start,current));
         else if(gesture==Gesture.CropMove) {
             var x=Math.Clamp(cropBefore.X+current.X-start.X,Document.Crop.X,Document.Crop.Right-cropBefore.Width);
@@ -374,7 +396,7 @@ internal sealed class EditorSurface : FrameworkElement
             draft=gesture switch {
                 Gesture.Move=>SnapMove(a.Move(current.X-start.X,current.Y-start.Y)),
                 Gesture.Bend=>AnnotationGeometry.BendThrough(a,current),
-                Gesture.Tail=>a with {Tail=current},
+                Gesture.Tail=>WithTail(a,current),
                 Gesture.Corner=>a with {Style=a.Appearance with {CornerRadius=Math.Clamp(cornerRadiusStart+(current.X-start.X)*cornerDirection.X+(current.Y-start.Y)*cornerDirection.Y,0,Math.Min(48,Math.Min(ImageRenderer.BoundsOf(a).Width,ImageRenderer.BoundsOf(a).Height)/2))}},
                 Gesture.SampleMove=>a with {SampleRegion=AdvancedDrawing.SampleBounds(a) with {X=AdvancedDrawing.SampleBounds(a).X+current.X-start.X,Y=AdvancedDrawing.SampleBounds(a).Y+current.Y-start.Y}},
                 Gesture.SampleResize=>ResizeSample(a,current),
@@ -484,7 +506,26 @@ internal sealed class EditorSurface : FrameworkElement
         CommitAnnotation(a,true);Tool=null;Selected=a.Id;SelectionChanged?.Invoke();InvalidateVisual();
     }
     internal void CommitText(Annotation a,bool add)=>CommitAnnotation(a,add);
-    private void CommitAnnotation(Annotation a,bool add)
+    /// <summary>Marks that make the canvas larger when drawn or dragged past the image edge. Effects, covers and the spotlight work on image pixels, so they never do.</summary>
+    internal static bool GrowsCanvas(AnnotationKind kind)=>kind is not (AnnotationKind.Pixelate or AnnotationKind.Blur or AnnotationKind.Solid or AnnotationKind.Spotlight or AnnotationKind.Magnifier);
+    /// <summary>Everything a mark paints, stroke and tail included, rounded out to whole pixels.</summary>
+    internal static RectD PaintedBounds(Annotation a)
+    {
+        var b=a.Kind switch {
+            AnnotationKind.Arrow=>(a.Appearance.ArrowHead==ArrowHead.Filled?ImageRenderer.ArrowGeometry(a):ImageRenderer.ArrowStrokeGeometry(a)).Bounds,
+            AnnotationKind.Line=>ImageRenderer.ArrowStrokeGeometry(a).Bounds,
+            AnnotationKind.Pen=>ImageRenderer.PenGeometry(a).Bounds,
+            AnnotationKind.Highlight=>AdvancedDrawing.MarkerGeometry(a).Bounds,
+            _=>ImageRenderer.BoundsOf(a)
+        };
+        if(b.IsEmpty)b=ImageRenderer.BoundsOf(a);
+        if(a.Kind is not (AnnotationKind.Image or AnnotationKind.Step or AnnotationKind.Text))b.Inflate(a.Thickness/2+1,a.Thickness/2+1);
+        var tail=ImageRenderer.TailGeometry(a).Bounds;if(!tail.IsEmpty)b.Union(tail);
+        var x=Math.Floor(b.X);var y=Math.Floor(b.Y);
+        return new(x,y,Math.Max(1,Math.Ceiling(b.Right)-x),Math.Max(1,Math.Ceiling(b.Bottom)-y));
+    }
+    /// <param name="grow">Pointer gestures pass true: a mark drawn or dragged past the edge widens the canvas to keep all of it, in the same undo step.</param>
+    private void CommitAnnotation(Annotation a,bool add,bool grow=false)
     {
         var owns=!Document.IsEditing;if(owns)Document.BeginEdit();
         try {
@@ -492,7 +533,7 @@ internal sealed class EditorSurface : FrameworkElement
                 var b=ImageRenderer.BoundsOf(a);
                 if(a.Kind==AnnotationKind.Text && !ImageRenderer.TailGeometry(a).Bounds.IsEmpty)b.Union(ImageRenderer.TailGeometry(a).Bounds);
                 Document.ExpandToInclude(new(b.X,b.Y,b.Width,b.Height));
-            }
+            } else if(grow && GrowsCanvas(a.Kind))Document.ExpandToInclude(PaintedBounds(a));
             if(add)Document.Add(a);else Document.Replace(a);
             if(owns)Document.EndEdit();
         } catch {if(owns)Document.CancelEdit();throw;}
@@ -520,7 +561,7 @@ internal sealed class EditorSurface : FrameworkElement
                 var linear=a.Kind is AnnotationKind.Arrow or AnnotationKind.Line || a.Kind==AnnotationKind.Highlight && a.Appearance.HighlightShape==MarkerShape.Line;
                 var valid=freehand || (linear?AnnotationGeometry.Distance(a.Start,a.End)>=1:a.Bounds.Width>=1 && a.Bounds.Height>=1);
                 if(!add || valid) {
-                    CommitAnnotation(a,add);Selected=a.Id;
+                    CommitAnnotation(a,add,grow:true);Selected=a.Id;
                 }
             } catch(Exception error) when(error is InvalidOperationException or ArgumentException or OverflowException) {OperationFailed?.Invoke(error.Message);}
         }
