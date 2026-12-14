@@ -73,7 +73,7 @@ internal static class UiSmokeTest
                 Shot(busy,"capture-toolbar-recording");
                 Check(Find<Button>(busy).Where(b=>AutomationProperties.GetName(b).EndsWith("녹화",StringComparison.Ordinal)).All(b=>!b.IsEnabled),"recording modes are disabled while a recording runs");
             }finally{if(busy.IsVisible)busy.Close();}
-            Check(AppSettings.Commands.Any(c=>c.Command=="toolbar") && AppSettings.DefaultHotkeys().Single(h=>h.Command=="toolbar").Key==System.Windows.Input.Key.None,"the capture toolbar has its own shortcut command, unassigned by default");
+            Check(AppSettings.Commands.Any(c=>c.Command=="toolbar") && AppSettings.DefaultHotkeys().Single(h=>h.Command=="toolbar") is {Key:System.Windows.Input.Key.D7,Modifiers:System.Windows.Input.ModifierKeys.Control|System.Windows.Input.ModifierKeys.Shift},"the capture toolbar has its own shortcut command, Ctrl+Shift+7 by default");
         }
         AppSettings? saved=null;
         var preferences=new SettingsWindow(settings,value=>saved=value);

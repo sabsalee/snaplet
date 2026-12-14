@@ -17,7 +17,7 @@ internal sealed class SettingsWindow : Window
     private readonly Action<AppSettings> apply;
     private readonly CheckBox copy,save,outside,autoUpdate,adjust,modeBar,liveSelection,loupe,joinLines,cursor,keepHistory,deepLinks,launchAtLogin,recordCursor,recordCountdown,recordSystem,recordMicrophone;
     private readonly ComboBox recordFps,recordFade;
-    private readonly ComboBox escape,windowStyle,afterCapture;
+    private readonly ComboBox escape,windowStyle,afterCapture,iconAction;
     private readonly UpdateService updates;
     private readonly Action? restartUpdate;
     private readonly TextBox folder,fileName;
@@ -34,6 +34,7 @@ internal sealed class SettingsWindow : Window
         Title="Snaplet 설정";Width=800;Height=660;MinWidth=720;MinHeight=540;WindowStartupLocation=WindowStartupLocation.CenterScreen;
         afterCapture=new ComboBox{MinWidth=150,VerticalAlignment=VerticalAlignment.Center,ItemsSource=new[]{"커서 옆 작은 팝업","바로 편집창 열기","아무것도 안 함"},SelectedIndex=(int)settings.AfterCapture};AutomationProperties.SetName(afterCapture,"캡처 후 표시");
         copy=Toggle("자동 복사",settings.CopyAfterCapture);save=Toggle("자동 저장",settings.SaveAfterCapture);outside=Toggle("바깥 클릭으로 미리보기 닫기",settings.ClosePreviewOutside);
+        iconAction=new ComboBox{MinWidth=150,VerticalAlignment=VerticalAlignment.Center,ItemsSource=new[]{"캡처 도구 모음","시작 창"},SelectedIndex=(int)settings.IconAction};AutomationProperties.SetName(iconAction,"Snaplet 아이콘을 누르면");
         launchAtLogin=Toggle("로그인 시 자동 실행",settings.LaunchAtLogin);
         autoUpdate=Toggle("업데이트 자동 확인 및 다운로드",settings.AutoUpdate);
         adjust=Toggle("영역을 놓은 뒤 조정",settings.AdjustSelectionBeforeCapture);modeBar=Toggle("올인원 캡처 막대",settings.ShowCaptureModeBar);liveSelection=Toggle("실시간 선택",settings.LiveSelection);loupe=Toggle("픽셀 확대경 표시",settings.ShowLoupe);joinLines=Toggle("인식한 줄바꿈 합치기",settings.OcrJoinLines);cursor=Toggle("마우스 포인터 포함",settings.IncludeCursor);keepHistory=Toggle("최근 캡처 디스크 보관",settings.KeepHistoryOnDisk);deepLinks=Toggle("snaplet:// 링크 허용",settings.EnableDeepLinks);
@@ -102,6 +103,7 @@ internal sealed class SettingsWindow : Window
     private UIElement ShortcutsPage()
     {
         var p=Section("단축키","조합을 클릭하고 새 키를 누르세요. Esc는 취소, Backspace는 해제입니다.");
+        Group(p,"아이콘",Row("Snaplet 아이콘을 누르면","작업표시줄에 고정한 아이콘, 시작 메뉴에서 다시 실행, 트레이 아이콘 왼쪽 클릭에 적용됩니다.",iconAction));
         var names=AppSettings.Commands.ToDictionary(c=>c.Command,c=>c.Name);
         var rows=new List<FrameworkElement>();
         for(int index=0;index<keys.Count;index++) {
@@ -119,7 +121,7 @@ internal sealed class SettingsWindow : Window
             b.LostKeyboardFocus+=(_,_)=>Reset();
             void Reset(){recording=false;b.Content=keys[i].ToString();b.ClearValue(BorderBrushProperty);}
         }
-        Group(p,null,rows.ToArray());
+        Group(p,"전역 단축키",rows.ToArray());
         p.Children.Add(Note("다른 앱과 겹치는 조합은 저장할 때 알려 드립니다."));
         Group(p,"자동화",Row("로그인 시 자동 실행","창 없이 트레이에서 시작해 단축키를 바로 받습니다.",launchAtLogin),
             Row("snaplet:// 링크 허용","snaplet://region 같은 링크로 캡처를 시작합니다. 명령줄 Snaplet.exe --command region은 항상 쓸 수 있습니다.",deepLinks));
@@ -188,7 +190,7 @@ internal sealed class SettingsWindow : Window
         try {
             if(!Path.IsPathFullyQualified(folder.Text))throw new InvalidOperationException("저장 폴더를 전체 경로로 입력해 주세요.");
             if(keys.Where(k=>k.Assigned).GroupBy(k=>(k.Key,k.Modifiers)).Any(g=>g.Count()>1))throw new InvalidOperationException("같은 단축키를 두 작업에 지정할 수 없습니다.");
-            apply(original with{AutoUpdate=autoUpdate.IsChecked==true,AfterCapture=(AfterCaptureAction)Math.Max(0,afterCapture.SelectedIndex),CopyAfterCapture=copy.IsChecked==true,SaveAfterCapture=save.IsChecked==true,ClosePreviewOutside=outside.IsChecked==true,SaveFolder=folder.Text,FileNameTemplate=fileName.Text,DefaultTextFont=(string?)textFont.SelectedItem??"",LaunchAtLogin=launchAtLogin.IsChecked==true,Hotkeys=keys.ToList(),AdjustSelectionBeforeCapture=adjust.IsChecked==true,ShowCaptureModeBar=modeBar.IsChecked==true,LiveSelection=liveSelection.IsChecked==true,ShowLoupe=loupe.IsChecked==true,OcrJoinLines=joinLines.IsChecked==true,EscapeAction=(EscapeAction)Math.Max(0,escape.SelectedIndex),IncludeCursor=cursor.IsChecked==true,KeepHistoryOnDisk=keepHistory.IsChecked==true,EnableDeepLinks=deepLinks.IsChecked==true,WindowStyle=(WindowCaptureStyle)Math.Max(0,windowStyle.SelectedIndex),RecordFps=recordFps.SelectedIndex==1?60:30,RecordCursor=recordCursor.IsChecked==true,RecordCountdown=recordCountdown.IsChecked==true,RecordSystemAudio=recordSystem.IsChecked==true,RecordMicrophone=recordMicrophone.IsChecked==true,RecordSketchFadeSeconds=recordFade.SelectedIndex switch{1=>3,2=>6,_=>0}});Close();
+            apply(original with{AutoUpdate=autoUpdate.IsChecked==true,AfterCapture=(AfterCaptureAction)Math.Max(0,afterCapture.SelectedIndex),CopyAfterCapture=copy.IsChecked==true,SaveAfterCapture=save.IsChecked==true,ClosePreviewOutside=outside.IsChecked==true,SaveFolder=folder.Text,FileNameTemplate=fileName.Text,DefaultTextFont=(string?)textFont.SelectedItem??"",LaunchAtLogin=launchAtLogin.IsChecked==true,IconAction=(IconAction)Math.Max(0,iconAction.SelectedIndex),Hotkeys=keys.ToList(),AdjustSelectionBeforeCapture=adjust.IsChecked==true,ShowCaptureModeBar=modeBar.IsChecked==true,LiveSelection=liveSelection.IsChecked==true,ShowLoupe=loupe.IsChecked==true,OcrJoinLines=joinLines.IsChecked==true,EscapeAction=(EscapeAction)Math.Max(0,escape.SelectedIndex),IncludeCursor=cursor.IsChecked==true,KeepHistoryOnDisk=keepHistory.IsChecked==true,EnableDeepLinks=deepLinks.IsChecked==true,WindowStyle=(WindowCaptureStyle)Math.Max(0,windowStyle.SelectedIndex),RecordFps=recordFps.SelectedIndex==1?60:30,RecordCursor=recordCursor.IsChecked==true,RecordCountdown=recordCountdown.IsChecked==true,RecordSystemAudio=recordSystem.IsChecked==true,RecordMicrophone=recordMicrophone.IsChecked==true,RecordSketchFadeSeconds=recordFade.SelectedIndex switch{1=>3,2=>6,_=>0}});Close();
         }catch(Exception ex){error.Text=ex.Message;}
     }
 }
