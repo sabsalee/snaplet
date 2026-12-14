@@ -130,6 +130,7 @@ public static class EditorSmokeTest
             var editingSurface=Descendants(window).OfType<EditorSurface>().Single();
             var buttons=Descendants(window).OfType<Button>().ToArray();
             void ClickTool(string tooltip)=>buttons.Single(b=>Equals(b.ToolTip,tooltip)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(buttons.Any(b=>b.ToolTip is string tip && tip.StartsWith("캡처 추가") && b.IsVisible),"the toolbar offers adding a capture in one click");
             ClickTool("화살표 · A");editingSurface.Ink=new(35,90,210);editingSurface.Thickness=7;editingSurface.InkStyle=new(ArrowHead:ArrowHead.Open);
             window.SetTool(AnnotationKind.Step);editingSurface.Thickness=9;
             ClickTool("화살표 · A");
@@ -158,7 +159,8 @@ public static class EditorSmokeTest
             Check(editingSurface.Ink==inkBeforeCancel,"cancelling text also discards the format changed while typing");
             window.BeginTextEdit(editingSurface.NewTextAt(new(30,30)),true);window.FinishTextEdit(true);
             rich.Undo();editingSurface.Selected=keepSelected;editingSurface.Ink=inkBeforeText;
-            editingSurface.Tool=AnnotationKind.Step;editingSurface.Selected=null;
+            // Choose the counter the way the toolbar does: a callout typed just before starts tailless and must not leave its style on the counter.
+            editingSurface.Selected=null;window.SetTool(AnnotationKind.Step);
             var countBeforeStep=rich.Annotations.Count;
             editingSurface.BeginPointer(new(100,100));
             var placed=rich.Annotations.Last();
@@ -185,7 +187,8 @@ public static class EditorSmokeTest
             int ShownTools()=>buttons.Count(b=>b.Visibility==Visibility.Visible);
             bool Shown(string tip)=>buttons.Any(b=>b.Visibility==Visibility.Visible && Equals(b.ToolTip,tip));
             window.LayoutToolbar(2000);
-            Check(Shown("흐림 · B") && Shown("돋보기 · G") && Shown("불투명 가림"),"a wide editor shows every tool in the toolbar");
+            Check(Shown("흐림 · B") && Shown("돋보기 · G"),"a wide editor shows every tool in the toolbar");
+            Check(!buttons.Any(b=>Equals(b.ToolTip,"불투명 가림")),"the opaque cover is gone from the toolbar: a filled rectangle does the same");
             var wideCount=ShownTools();
             window.LayoutToolbar(760);
             Check(ShownTools()<wideCount,"a narrow editor folds tools behind ···");
@@ -202,7 +205,7 @@ public static class EditorSmokeTest
             Check(!window.UsesDarkTheme && Capture.Windows.UI.WindowAppearance.GetDarkChrome(window)==false,"light editor theme requests a light title bar");
             var panel=Descendants(window).OfType<Border>().Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="속성 패널");
             var panelAt=panel.TransformToAncestor((Visual)window.Content).Transform(new Point(0,0));
-            Check(panel.IsVisible && panelAt.X>((FrameworkElement)window.Content).ActualWidth/2 && panelAt.Y<130,"property panel floats at the top right below the toolbar");
+            Check(panel.IsVisible && panelAt.X>((FrameworkElement)window.Content).ActualWidth/2 && panelAt.Y<130,$"property panel floats at the top right below the toolbar (at {panelAt.X:0},{panelAt.Y:0}, {panel.ActualWidth:0} wide in {((FrameworkElement)window.Content).ActualWidth:0})");
             Check(Descendants(panel).OfType<Slider>().Count(s=>s.IsVisible)==1 && !Descendants(panel).OfType<ComboBox>().Any(c=>c.IsVisible),"compact property panel shows one size slider and keeps secondary controls behind ···");
             var content=(FrameworkElement)window.Content;
             var ui=new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth),(int)Math.Ceiling(content.ActualHeight),96,96,PixelFormats.Pbgra32);ui.Render(content);
@@ -229,6 +232,7 @@ public static class EditorSmokeTest
         ExperienceSmokeTest.Run(outputDirectory,Check);
         AdvancedToolsSmokeTest.Run(outputDirectory,Check);
         AdvancedInspectorSmokeTest.Run(outputDirectory,Check);
+        LayerPanelSmokeTest.Run(outputDirectory,Check);
         var report = JsonSerializer.Serialize(new { component = "WPF editor renderer", passed = checks.Count, checks, limitations = new[] { "Uses routed WPF commands/text events, not physical mouse or keyboard input", "Does not verify live screen capture, clipboard interoperability, monitor DPI transitions or visual latency" } }, new JsonSerializerOptions { WriteIndented = true });
         File.WriteAllText(Path.Combine(outputDirectory, "editor-smoke.json"), report);
         return report;

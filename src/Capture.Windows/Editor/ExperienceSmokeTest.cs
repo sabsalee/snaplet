@@ -31,6 +31,17 @@ internal static class ExperienceSmokeTest
         doc.Undo();check(doc.Annotations.Single()==bubble,"corner rounding is one undoable action preserving text and tail");
         surface.BeginPointer(ImageRenderer.TailTip(bubble));surface.EndPointer(new(355,130));
         var moved=doc.Annotations.Single();check(moved.Tail==new PointD(355,130) && surface.Hit(moved,new(325,130)) && ImageRenderer.TailTip(moved).X<=336,"tail can switch sides while its visible body and handle share the bounded reach");
+        // Reference-style tail: drag it back into the callout to remove it, drag the faint one out to add it again.
+        surface.BeginPointer(ImageRenderer.TailTip(moved));surface.EndPointer(new(200,130));
+        var tailless=doc.Annotations.Single();
+        check(!tailless.Appearance.ShowTail && tailless.Tail is null && ImageRenderer.TailGeometry(tailless).Bounds.IsEmpty,"dragging the tail back into the callout removes it");
+        var ghostTip=surface.GhostTail(tailless);
+        check(ghostTip is PointD faint && !ImageRenderer.TextBounds(tailless).Contains(ImageRenderer.P(faint)),"a selected callout without a tail shows a faint tail just outside its body");
+        surface.UpdateHover(ghostTip!.Value);check(surface.PointerHint.Contains("끌어내면"),"the faint tail explains that dragging it out adds a tail");
+        surface.BeginPointer(ghostTip.Value);surface.EndPointer(ghostTip.Value);check(doc.Annotations.Single()==tailless,"clicking the faint tail without dragging changes nothing");
+        surface.BeginPointer(ghostTip.Value);surface.UpdatePointer(new(200,40));surface.EndPointer(new(200,40));
+        var regrown=doc.Annotations.Single();check(regrown.Appearance.ShowTail && regrown.Tail==new PointD(200,40),"dragging the faint tail out creates a tail where it was dropped");
+        doc.Undo();doc.Undo();check(doc.Annotations.Single()==moved,"adding and removing a tail are separate undo steps");
         doc.Undo();surface.Tool=AnnotationKind.Rectangle;bool edited=false;surface.TextEditRequested+=(_,_)=>edited=true;
         surface.BeginPointer(new(180,125),clickCount:2);check(edited && doc.Annotations.Count==1,"double clicking text enters editing even while another drawing tool is active");
         surface.Tool=AnnotationKind.Text;surface.Selected=null;surface.UpdateHover(new(700,700));check(surface.Cursor==Cursors.IBeam,"text tool uses an insertion cursor on empty canvas");

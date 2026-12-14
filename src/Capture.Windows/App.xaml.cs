@@ -65,10 +65,13 @@ public partial class App : Application
         }
         var forwarded=CommandChannel.Parse(e.Args);
         singleton=new Mutex(true,@"Local\Snaplet.Windows11.User",out var created);
+        // The click that started this process gave it the right to take the foreground; pass that on to the running
+        // instance, so the toolbar or window it opens gets keyboard focus instead of flashing on the taskbar.
+        if(!created)Native.AllowSetForegroundWindow(Native.ASFW_ANY);
         if(!created && forwarded!=null && CommandChannel.Send(forwarded)){Shutdown();return;}
         if(!created){try{using var handle=EventWaitHandle.OpenExisting(@"Local\Snaplet.Windows11.Show");handle.Set();}catch(WaitHandleCannotBeOpenedException){}Shutdown();return;}
         wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\Snaplet.Windows11.Show");
-        wakeRegistration=ThreadPool.RegisterWaitForSingleObject(wake,(_,_)=>Dispatcher.BeginInvoke(ShowHome),null,Timeout.Infinite,false);
+        wakeRegistration=ThreadPool.RegisterWaitForSingleObject(wake,(_,_)=>Dispatcher.BeginInvoke(OpenFromIcon),null,Timeout.Infinite,false);
         settings=SettingsStore.Load(out var warning);ImageActions.NameTemplate=settings.FileNameTemplate;Editor.TextFonts.DefaultName=settings.DefaultTextFont;Editor.ColorPalette.Load(settings.SavedColors);
         Editor.BackdropStyles.Load(settings.SavedBackdrops);
         Editor.BackdropStyles.Changed+=()=>{try{var next=settings with{SavedBackdrops=Editor.BackdropStyles.Styles.ToList()};SettingsStore.Save(next);settings=next;}catch(Exception error) when(error is IOException or UnauthorizedAccessException){}};
@@ -80,9 +83,14 @@ public partial class App : Application
         updatePoll.Tick+=async(_,_)=>{if(settings.AutoUpdate)await updates.CheckAsync(true);};updatePoll.Start();
         _=CheckUpdatesAfterStartupAsync();
         try {
-            hotkeys=new HotkeyService();hotkeys.Pressed+=(command,timestamp)=>_=RunCommandAsync(command,timestamp);hotkeys.TrayClicked+=ShowTrayMenu;hotkeys.TrayActivated+=ShowHome;
+            hotkeys=new HotkeyService();hotkeys.Pressed+=(command,timestamp)=>_=RunCommandAsync(command,timestamp);hotkeys.TrayClicked+=ShowTrayMenu;hotkeys.TrayActivated+=OpenFromIcon;
             tray=new TrayIcon(hotkeys.Handle);
-            try{hotkeys.Apply(settings.Hotkeys);}catch(Exception error){warning=error.Message+"\n설정에서 단축키를 바꿔 주세요. 트레이 메뉴는 사용할 수 있습니다.";}
+            // One key taken by another app must not take every other shortcut down with it.
+            var failed=hotkeys.ApplyAvailable(settings.Hotkeys);
+            if(failed.Count>0) {
+                var names=AppSettings.Commands.ToDictionary(c=>c.Command,c=>c.Name);
+                warning=(warning is null?"":warning+"\n")+"단축키 "+string.Join(", ",failed.Select(f=>$"{f.Binding}({names.GetValueOrDefault(f.Binding.Command,f.Binding.Command)})"))+"를 등록하지 못했습니다. 다른 앱이 쓰고 있을 수 있습니다. 나머지 단축키는 동작합니다. 설정 → 단축키에서 바꿔 주세요.";
+            }
         } catch(Exception error){Error(error);}
         CleanDragFiles();
         try {
@@ -93,7 +101,10 @@ public partial class App : Application
         if(settings.KeepHistoryOnDisk){try{history.AddRange(HistoryStore.Load(loaded:(image,path,when)=>historyRecords.Add(image,new(){When=when,Path=path})));}catch(Exception error){warning??="최근 캡처를 불러오지 못했습니다: "+error.Message;}}
         if(e.Args.Contains("--demo")){var demo=ImageActions.Demo();Received(demo,"합성 데모 이미지",true);Edit(demo);}
         else if(forwarded!=null)Dispatcher.BeginInvoke(()=>_=RunCommandAsync(forwarded),DispatcherPriority.ApplicationIdle);
-        // Snaplet starts in the tray; the main window opens from the tray icon, the "home" shortcut or a second launch.
+        // Started by hand (taskbar pin, Start menu, double-click) rather than at sign-in or after an update: open what the icon opens.
+        else if(!e.Args.Contains("--background") && !e.Args.Any(File.Exists))Dispatcher.BeginInvoke(OpenFromIcon,DispatcherPriority.ApplicationIdle);
+        // Snaplet lives in the tray. A start by hand, a second launch and the tray icon's left click open the capture toolbar
+        // (or the main window, if chosen in settings); a start at sign-in or after an update stays quietly in the tray.
         if(warning is not null){status.Text=warning;tray?.Notify("Snaplet 확인 필요",warning);}
         else if(!settings.TrayNoticeShown && forwarded is null && !e.Args.Contains("--background"))ShowTrayNotice();
         foreach(var path in e.Args.Where(File.Exists)){try{OpenPath(path);}catch(Exception error){Error(error);}}
@@ -358,7 +369,9 @@ public partial class App : Application
         else Edit(ImageActions.Load(path));
     }
     private void Edit(BitmapSource image,Capture.Core.EditableDocument? document) {
-        if(editors.TryGetValue(image,out var existing)){existing.ShowDocument();return;}
+        // The editor opens on the monitor under the pointer: the one the capture or its preview was on, not the primary one.
+        Native.POINT? pointer=Native.GetCursorPos(out var at)?at:null;
+        if(editors.TryGetValue(image,out var existing)){existing.OpenAt=pointer;existing.ShowDocument();return;}
         // Release older hidden documents; visible editors are owned by the user.
         foreach(var pair in editors.Where(p=>!p.Value.IsVisible).ToArray()) {
             if(editors.Count<12 && editors.Values.Sum(window=>window.EstimatedImageBytes)<256_000_000)break;
@@ -370,7 +383,7 @@ public partial class App : Application
             opened=framed.Window;var w=opened.PixelWidth;var h=opened.PixelHeight;
             document=Capture.Core.EditableDocument.Restore(w,h,new(0,0,w,h),new(0,0,w,h),[],1,framed.Backdrop,1);
         }
-        var window=new EditorWindow(opened,document){EscapeAction=settings.EscapeAction,EscapeSaveFolder=settings.SaveFolder};editors[image]=window;
+        var window=new EditorWindow(opened,document){EscapeAction=settings.EscapeAction,EscapeSaveFolder=settings.SaveFolder,OpenAt=pointer};editors[image]=window;
         window.OcrRequested+=source=>_=RecognizeAsync(source);window.RasterizedRequested+=Edit;
         window.AddCaptureRequested+=()=>RunCommandAsync("region",null,window);
         window.PinRequested+=bitmap=>{
@@ -381,7 +394,7 @@ public partial class App : Application
         // An image opened from the empty main window takes its place, so the window appears to fill in.
         // Closing it brings the main window back where the editor was, instead of leaving only the tray.
         if(home is {IsVisible:true,WindowState:not WindowState.Minimized}) {
-            window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=home.Left;window.Top=home.Top;window.Width=home.Width;window.Height=home.Height;window.WindowState=home.WindowState;home.Hide();
+            window.OpenAt=null;window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=home.Left;window.Top=home.Top;window.Width=home.Width;window.Height=home.Height;window.WindowState=home.WindowState;home.Hide();
             window.Closing+=(_,_)=>{
                 if(quitting || home is null || home.IsVisible || editors.Values.Any(e=>e!=window && e.IsVisible))return;
                 if(window.WindowState==WindowState.Normal){home.Left=window.Left;home.Top=window.Top;home.Width=window.Width;home.Height=window.Height;}
@@ -467,7 +480,11 @@ public partial class App : Application
             Add(recording.Paused?"이어서 녹화":"녹화 일시정지",recording.Paused?"play":"pause",recording.TogglePause);
             menu.Items.Add(new Separator());
         }
-        Add("캡처 도구 모음 열기","region",()=>_=RunCommandAsync("toolbar"));
+        var toolbarItem=Item("캡처 도구 모음 열기","region",()=>_=RunCommandAsync("toolbar"));
+        if(settings.Hotkeys.FirstOrDefault(k=>k.Command=="toolbar") is {Assigned:true} toolbarKey)toolbarItem.InputGestureText=toolbarKey.ToString();
+        menu.Items.Add(toolbarItem);
+        // The main window is not one click away when the left click opens the toolbar, so the menu offers it.
+        Add("Snaplet 열기","image",ShowHome);
         menu.Items.Add(new Separator());
         // Always listed, greyed out when there is nothing to bring back, so the menu keeps its shape.
         Add("닫은 캡처 팝업 다시 열기","undo",closedPopups.Count>0?()=>{if(closedPopups.Count==0)return;var image=closedPopups[0];closedPopups.RemoveAt(0);ShowPopup(image);}:null);
@@ -502,9 +519,15 @@ public partial class App : Application
     }
     private void ShowTrayNotice() {
         if(tray is null)return;
-        var region=settings.Hotkeys.FirstOrDefault(k=>k.Command=="region");
-        tray.Notify("Snaplet이 트레이에서 실행 중입니다",(region is {Assigned:true}?$"{region} 영역 캡처 · ":"")+"아이콘 클릭으로 열기, 오른쪽 클릭으로 메뉴");
+        var toolbar=settings.Hotkeys.FirstOrDefault(k=>k.Command=="toolbar");
+        var click=settings.IconAction==IconAction.Toolbar?"아이콘 클릭으로 캡처 도구 모음":"아이콘 클릭으로 열기";
+        tray.Notify("Snaplet이 트레이에서 실행 중입니다",(toolbar is {Assigned:true}?$"{toolbar} 캡처 도구 모음 · ":"")+click+", 오른쪽 클릭으로 메뉴");
         try{var next=settings with{TrayNoticeShown=true};SettingsStore.Save(next);settings=next;}catch(Exception error) when(error is IOException or UnauthorizedAccessException){}
+    }
+    /// <summary>The taskbar pin, a second launch and the tray icon's left click: the capture toolbar, or the main window if chosen.</summary>
+    private void OpenFromIcon() {
+        if(quitting)return;
+        if(settings.IconAction==IconAction.Home)ShowHome();else ShowCaptureToolbar();
     }
     private void ShowHome() {
         if(home is not null){home.UpdateSettings(settings);home.UpdateRecent(history);home.Show();home.Activate();return;}

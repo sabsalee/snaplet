@@ -24,7 +24,7 @@ internal static class SelectionSmokeTest
         var migrated=SettingsStore.Parse(v1,out var warning);
         Check(migrated.SchemaVersion==AppSettings.CurrentSchema && warning is null,"0.8 settings migrate silently to the current schema");
         Check(migrated.Hotkeys.Count==AppSettings.Commands.Count && migrated.Hotkeys.Select(h=>h.Command).SequenceEqual(AppSettings.Commands.Select(c=>c.Command)),"migration adds every new command in display order");
-        Check(migrated.Hotkeys[0] is {Key:Key.Q,Modifiers:ModifierKeys.Control|ModifierKeys.Alt},"customised shortcut survives migration");
+        Check(migrated.Hotkeys.Single(h=>h.Command=="region") is {Key:Key.Q,Modifiers:ModifierKeys.Control|ModifierKeys.Alt},"customised shortcut survives migration");
         Check(migrated.Hotkeys.Where(h=>h.Command is "desktop" or "pick-window" or "scroll" or "ocr" or "home").All(h=>!h.Assigned),"new commands start unassigned instead of taking keys from other apps");
         Check(!migrated.CopyAfterCapture && migrated.SaveFolder=="C:\\Shots","other stored preferences survive migration");
         Check(migrated.AfterCapture==AfterCaptureAction.Popup && migrated.ShowPreview is null,"an enabled 0.8 preview becomes the pointer-side popup");
@@ -39,7 +39,16 @@ internal static class SelectionSmokeTest
         Check(conflicted.Hotkeys.All(h=>h.Command!="bogus") && conflictWarning is not null,"unknown commands are dropped with a visible warning");
         Check(conflicted.Hotkeys.Single(h=>h.Command=="window").Key==Key.D2,"missing default commands are restored with their default keys");
         Check(Path.IsPathFullyQualified(conflicted.SaveFolder),"relative save folder falls back to the default absolute folder");
-        Check(SettingsStore.Parse("{}",out _).Hotkeys.Count(h=>h.Assigned)==6,"empty file yields the six default shortcuts");
+        Check(SettingsStore.Parse("{}",out _).Hotkeys.Count(h=>h.Assigned)==7,"empty file yields the seven default shortcuts");
+        Check(AppSettings.Commands[0].Command=="toolbar" && SettingsStore.Parse("{}",out _).Hotkeys.Single(h=>h.Command=="toolbar") is {Key:Key.D7,Modifiers:ModifierKeys.Control|ModifierKeys.Shift},"the capture toolbar leads the shortcut list with Ctrl+Shift+7");
+        Check(migrated.Hotkeys.Single(h=>h.Command=="toolbar").Key==Key.D7,"settings from before the toolbar existed get its default shortcut");
+        var schema3=SettingsStore.Parse("""{"SchemaVersion":3,"Hotkeys":[{"Command":"toolbar","Key":"None","Modifiers":"None"}]}""",out var schema3Warning);
+        Check(schema3.Hotkeys.Single(h=>h.Command=="toolbar").Key==Key.D7 && schema3Warning is null,"an unassigned toolbar shortcut from schema 3 picks up the new default silently");
+        var taken=SettingsStore.Parse("""{"SchemaVersion":3,"Hotkeys":[{"Command":"toolbar","Key":"None","Modifiers":"None"},{"Command":"ocr","Key":"D7","Modifiers":"Control, Shift"}]}""",out _);
+        Check(!taken.Hotkeys.Single(h=>h.Command=="toolbar").Assigned && taken.Hotkeys.Single(h=>h.Command=="ocr").Key==Key.D7,"the toolbar default never takes a key the user gave another command");
+        var chosen=SettingsStore.Parse("""{"SchemaVersion":4,"Hotkeys":[{"Command":"toolbar","Key":"None","Modifiers":"None"}]}""",out _);
+        Check(!chosen.Hotkeys.Single(h=>h.Command=="toolbar").Assigned,"a toolbar shortcut cleared on schema 4 stays cleared");
+        Check(SettingsStore.Parse("{}",out _).IconAction==IconAction.Toolbar && SettingsStore.Parse("""{"IconAction":"Home"}""",out _).IconAction==IconAction.Home,"the icon opens the capture toolbar by default and the main window choice round-trips");
         Check(new HotkeyBinding("ocr",Key.None,ModifierKeys.None).ToString()=="미지정","unassigned binding is labelled");
 
         // --- QR -----------------------------------------------------------------------------
